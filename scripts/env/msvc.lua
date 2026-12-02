@@ -163,8 +163,13 @@ local function vsdevcmd(arch, winsdk, toolset)
         end
 
         local err = {}
-        -- drop VsDevCmd output so only `set`'s UTF-16LE reaches the pipe
-        args[#args+1] = ">nul"
+        -- `-no_logo` suppresses VsDevCmd's banner, so on success stdout is
+        -- exactly `set`'s UTF-16LE output. On failure `&&` skips `set` and
+        -- stdout carries VsDevCmd's `[ERROR:...]` lines, which we keep for
+        -- diagnostics. `VSCMD_TEST`/`VSCMD_DEBUG` are deleted because they
+        -- make VsDevCmd emit unredirected `where` output / `set` dumps that
+        -- would corrupt the UTF-16 stream.
+        args[#args+1] = "-no_logo"
         args[#args+1] = "&&"
         args[#args+1] = "set"
         local process = assert(sp.spawn {
@@ -173,17 +178,20 @@ local function vsdevcmd(arch, winsdk, toolset)
             stdout = true,
             searchPath = true,
             env = {
-                VSCMD_SKIP_SENDTELEMETRY = "1"
+                VSCMD_SKIP_SENDTELEMETRY = "1",
+                VSCMD_TEST = false,
+                VSCMD_DEBUG = false,
             }
         })
         local data = process.stdout:read "a" or ""
-        err[#err+1] = data
+        local text = utf16le_to_utf8(data)
+        err[#err+1] = text
         err[#err+1] = process.stderr:read "a" or ""
         process.stdout:close()
         process.stderr:close()
         local code = process:wait()
         if code == 0 and #data > 0 then
-            for line in utf16le_to_utf8(data):gmatch "[^\r\n]+" do
+            for line in text:gmatch "[^\r\n]+" do
                 local name, value = parse_env(line)
                 if name and value then
                     env[name] = value

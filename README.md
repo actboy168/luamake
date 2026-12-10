@@ -85,7 +85,10 @@ $ ./build/bin/lua
 
 > luamake
 
-Build your project.
+Build your project. The Ninja build file is only regenerated when `make.lua`,
+an imported script, a globbed source directory, or a generation argument
+changes; otherwise `luamake` goes straight to Ninja. Use `luamake init`
+(or delete `<builddir>/sig.lua`) to force a full regeneration.
 
 > luamake clean
 

@@ -19,10 +19,15 @@ local function resolve_path(rootdir, p)
 end
 
 -- Recursively collect files under dirpath (lua_only filters to *.lua).
-function m.scan_inputs(dirpath, lua_only)
+-- Scanned directories are appended to dirs (when given) so callers can add
+-- them as dependency-tracking inputs.
+function m.scan_inputs(dirpath, lua_only, dirs)
     local result = {}
     if not fs.exists(dirpath) then return result end
     local function recurse(base)
+        if dirs then
+            dirs[#dirs+1] = base
+        end
         for entry in fs.pairs(base) do
             local estr = entry:string()
             if fs.is_directory(estr) then
@@ -163,6 +168,7 @@ function m.write_config(outdir, attribute, rootdir)
 end
 
 -- Collect all input files for Ninja dependency tracking.
+-- Returns inputs, scanned_dirs.
 function m.collect_inputs(attribute, rootdir, config_path, workdir)
     local function torel(p)
         if workdir then
@@ -171,6 +177,7 @@ function m.collect_inputs(attribute, rootdir, config_path, workdir)
         return p
     end
     local inputs = { torel(GEN_SCRIPT) }
+    local dirs = {}
     if config_path then
         inputs[#inputs+1] = config_path
     end
@@ -186,7 +193,7 @@ function m.collect_inputs(attribute, rootdir, config_path, workdir)
             elseif type(e) == "table" then
                 if e.dir then
                     local lua_only = lua_mode or (e.pattern ~= nil)
-                    for _, p in ipairs(m.scan_inputs(resolve_path(rootdir, e.dir), lua_only)) do
+                    for _, p in ipairs(m.scan_inputs(resolve_path(rootdir, e.dir), lua_only, dirs)) do
                         inputs[#inputs+1] = p
                     end
                 elseif e.file then
@@ -198,7 +205,7 @@ function m.collect_inputs(attribute, rootdir, config_path, workdir)
     end
 
     table.sort(inputs)
-    return inputs
+    return inputs, dirs
 end
 
 return m

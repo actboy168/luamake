@@ -10,6 +10,8 @@ return function ()
     local obj_name = {}
     local builds = {}
     local phonys = {}
+    local guards = {}
+    local guard_seen = {}
     local default
     local last_rule
     local m = {}
@@ -76,6 +78,19 @@ return function ()
         phonys[#phonys+1] = output
     end
 
+    -- Register a phony guard for a source file or directory used as an input
+    -- of the configure edge. A phony edge with no inputs is clean while the
+    -- path exists (Ninja keeps using its real mtime) and becomes dirty when
+    -- the path disappears, triggering a reconfigure instead of a hard
+    -- "missing and no known rule to make it" error.
+    function m:guard(output)
+        if builds[output] or phonys[output] or guard_seen[output] then
+            return
+        end
+        guard_seen[output] = true
+        guards[#guards+1] = output
+    end
+
     function m:default(targets)
         default = targets
     end
@@ -91,6 +106,11 @@ return function ()
         for _, out in ipairs(phonys) do
             if not builds[out] then
                 ninja_body:build(out, "phony", phonys[out])
+            end
+        end
+        for _, out in ipairs(guards) do
+            if not builds[out] and not phonys[out] then
+                ninja_body:build(out, "phony", {})
             end
         end
         if default then

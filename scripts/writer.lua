@@ -37,6 +37,76 @@ local function fmtpath(p)
     return p:gsub("\\", "/")
 end
 
+-- Directories traversed by globs (and lua_embed scans). They are added to the
+-- configure edge so Ninja re-runs luamake when source files are added/removed.
+local configure_dirs = {}
+local configure_dir_seen = {}
+local excluded_dirs
+
+local path_ignore_case <const> = globals.hostos == "windows" or globals.hostos == "macos"
+
+local function dir_key(p)
+    if path_ignore_case then
+        return p:lower()
+    end
+    return p
+end
+
+local function to_relative_dir(path)
+    local abs = fsutil.absolute(WORKDIR, fmtpath(path))
+    local rel = fsutil.relative(abs, fmtpath(WORKDIR))
+    if rel == "" then
+        rel = "."
+    end
+    return rel
+end
+
+local function init_excluded_dirs()
+    if excluded_dirs then
+        return
+    end
+    excluded_dirs = {}
+    local function add(path)
+        if path then
+            excluded_dirs[dir_key(to_relative_dir(path))] = true
+        end
+    end
+    add(fsutil.join(WORKDIR, globals.builddir))
+    local compile_commands = fsutil.compile_commands_path()
+    if compile_commands then
+        add(fsutil.absolute(WORKDIR, compile_commands))
+    end
+end
+
+local function is_excluded_dir(rel)
+    init_excluded_dirs()
+    if excluded_dirs["."] then
+        return true
+    end
+    local key = dir_key(rel)
+    for prefix in pairs(excluded_dirs) do
+        if key == prefix or key:sub(1, #prefix + 1) == prefix.."/" then
+            return true
+        end
+    end
+    return false
+end
+
+-- Returns the WORKDIR-relative path, or nil when the directory is generated
+-- (under builddir / compile_commands) and must not be watched.
+local function add_configure_dir(path)
+    local rel = to_relative_dir(path)
+    if is_excluded_dir(rel) then
+        return nil
+    end
+    local key = dir_key(rel)
+    if not configure_dir_seen[key] then
+        configure_dir_seen[key] = true
+        configure_dirs[#configure_dirs+1] = rel
+    end
+    return rel
+end
+
 local function init_single(attribute, attr_name, default)
     local v = attribute[attr_name]
     if v == nil then
@@ -66,7 +136,11 @@ local function get_blob(rootdir, lst)
     if type(lst) ~= "table" then
         return {}
     end
-    local result = glob(rootdir, lst)
+    local dirs = {}
+    local result = glob(rootdir, lst, dirs)
+    for _, d in ipairs(dirs) do
+        add_configure_dir(d)
+    end
     for i, r in ipairs(result) do
         result[i] = fsutil.relative(r, WORKDIR)
     end
@@ -782,17 +856,24 @@ end
 
 local function configure_args()
     local s = {}
-    if arguments.C then
-        s[#s+1] = "-C"
-        s[#s+1] = arguments.C
+    -- Ninja's cwd is already WORKDIR; emit the resolved absolute path so a
+    -- relative -C is not applied twice.
+    s[#s+1] = "-C"
+    s[#s+1] = fsutil.quotearg(fmtpath(WORKDIR))
+    if arguments.f then
+        s[#s+1] = "-f"
+        s[#s+1] = fsutil.quotearg(arguments.f)
     end
-    for _, v in ipairs(arguments.targets) do
-        s[#s+1] = v
+    local keys = {}
+    for k in pairs(arguments.args) do
+        keys[#keys+1] = k
     end
-    for k, v in pairs(arguments.args) do
+    table.sort(keys)
+    for _, k in ipairs(keys) do
         s[#s+1] = "-"..k
+        local v = arguments.args[k]
         if v ~= "on" then
-            s[#s+1] = v
+            s[#s+1] = fsutil.quotearg(v)
         end
     end
     return table.concat(s, " ")
@@ -856,7 +937,27 @@ function m.generate()
     else
         ninja:variable("luamake", get_luamake())
         ninja:rule("configure", "$luamake init "..configure_args(), { generator = 1 })
-        ninja:build("$builddir/build.ninja", scripts)
+        local script_inputs = {}
+        for i = 1, #scripts do
+            script_inputs[i] = scripts[i]
+        end
+        table.sort(script_inputs)
+        local dir_inputs = {}
+        for i, d in ipairs(configure_dirs) do
+            dir_inputs[i] = d
+        end
+        table.sort(dir_inputs)
+        -- Phony guards: a deleted script/directory triggers a reconfigure
+        -- instead of Ninja's "missing and no known rule" error.
+        for _, p in ipairs(script_inputs) do
+            ninja:guard(p)
+        end
+        for _, p in ipairs(dir_inputs) do
+            ninja:guard(p)
+        end
+        ninja:build("$builddir/build.ninja", script_inputs, {
+            implicit_inputs = dir_inputs,
+        })
     end
 
     local ninja_script = fsutil.join(builddir, "build.ninja")
@@ -936,7 +1037,7 @@ function api.lua_embed(global_attribute, name)
         local config_path = lua_embed.write_config(outdir, local_attribute, rootdir)
 
         -- collect inputs for ninja tracking
-        local inputs = lua_embed.collect_inputs(local_attribute, rootdir, config_path, globals.workdir)
+        local inputs, scan_dirs = lua_embed.collect_inputs(local_attribute, rootdir, config_path, globals.workdir)
 
         -- emit shared rule + build edge
         -- Same bootstrap/luamake dispatch as runlua (see comment there).
@@ -953,8 +1054,24 @@ function api.lua_embed(global_attribute, name)
                 out_c  = fsutil.quotearg(out_c),
             },
         }
+        local implicit_inputs = {}
         if globals.prebuilt then
-            build_args.implicit_inputs = "bootstrap"
+            implicit_inputs[#implicit_inputs+1] = "bootstrap"
+        end
+        -- The directory itself is an implicit input so additions/removals
+        -- re-run the generator; the same directory is watched by the
+        -- configure edge so the explicit input list stays in sync.
+        local added = {}
+        for _, d in ipairs(scan_dirs) do
+            local rel = add_configure_dir(d)
+            if rel and not added[rel] then
+                added[rel] = true
+                implicit_inputs[#implicit_inputs+1] = rel
+                ninja:guard(rel)
+            end
+        end
+        if #implicit_inputs > 0 then
+            build_args.implicit_inputs = implicit_inputs
         end
         ninja:build(outputs, inputs, build_args)
 

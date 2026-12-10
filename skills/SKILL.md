@@ -262,6 +262,8 @@ luamake rebuild
 - 每次修改 `make.lua` 后都要运行 `luamake` 确认构建成功，不要只写脚本不验证。
 - 关注构建输出中的**警告和错误信息**，它们通常指向配置问题（如路径错误、缺少依赖等）。
 - 如果构建失败，优先分析错误信息，修复后再次运行验证，直到构建通过。
+- `luamake` 只在生成输入（`make.lua`、被 import 的脚本、`sources` glob 扫描过的目录、生成参数、环境）变化时才重新生成 Ninja 文件；需要强制重新生成时使用 `luamake init`，或删除 `<builddir>/sig.lua`。
+- 如果 `make.lua` 里用 `fs.pairs` 等方式直接扫描目录（而不是 `sources` glob），新增/删除文件不会自动触发重新生成；请运行 `luamake init`，或改用 glob。
 
 ---
 

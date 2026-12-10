@@ -128,6 +128,16 @@ function fsutil.relative(path, base)
     return table.concat(s, "/")
 end
 
+function fsutil.compile_commands_path()
+    local compile_commands = globals.compile_commands
+    if not compile_commands then
+        return nil
+    end
+    return (compile_commands:gsub("$(%w+)", {
+        builddir = globals.builddir,
+    }))
+end
+
 fsutil.quotearg = require "quotearg"
 
 return fsutil

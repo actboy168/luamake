@@ -340,7 +340,7 @@ local function llvmpath()
     end
 end
 
-local m = {}
+local m = { refreshed = false }
 local env
 local msvc_deps_prefix
 
@@ -432,6 +432,8 @@ do
             return m
         end
     end
+    -- The cache was missing/stale (or this is a rebuild): re-detect below.
+    m.refreshed = true
     env = getEnvironment(ArchAlias[arch], globals.winsdk, globals.toolset)
     msvc_deps_prefix = getMsvcDepsPrefix(env)
 

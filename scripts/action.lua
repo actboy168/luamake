@@ -3,6 +3,7 @@ local sp = require "bee.subprocess"
 local fsutil = require "fsutil"
 local writer = require "writer"
 local arguments = require "arguments"
+local up_to_date = require "up_to_date"
 
 local function execute(option)
     assert(option.stdout ~= nil)
@@ -35,10 +36,8 @@ local function import()
 end
 
 local function compdb()
-    if globals.compile_commands then
-        local compile_commands = globals.compile_commands:gsub("$(%w+)", {
-            builddir = globals.builddir,
-        })
+    local compile_commands = fsutil.compile_commands_path()
+    if compile_commands then
         local f <close> = assert(io.open(compile_commands.."/compile_commands.json", "wb"))
         ninja {
             "-t", "compdb", "-x",
@@ -50,6 +49,7 @@ end
 local function generate()
     writer.generate()
     compdb()
+    up_to_date.save()
 end
 
 local function build()

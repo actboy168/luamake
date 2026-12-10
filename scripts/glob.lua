@@ -208,7 +208,7 @@ local function glob_match_file(patterns, path)
 end
 
 local function glob_match(patterns, path, status)
-    local filename = fsutil.filename(path:string())
+    local filename = fsutil.filename(path)
     if status:is_directory() then
         return glob_match_dir(patterns, filename)
     else
@@ -216,22 +216,26 @@ local function glob_match(patterns, path, status)
     end
 end
 
-local function glob_scan(patterns, dir, result)
+local function glob_scan(patterns, dir, result, dirs)
     if #patterns == 0 then
         return
     end
+    if dirs then
+        dirs[#dirs+1] = tostring(dir)
+    end
     for path, status in fs.pairs(dir) do
-        local res, sub = glob_match(patterns, path, status)
+        local pathstr = path:string()
+        local res, sub = glob_match(patterns, pathstr, status)
         if res == MATCH_PENDING then
-            glob_scan(sub, path, result)
+            glob_scan(sub, pathstr, result, dirs)
         elseif res == MATCH_SUCCESS then
-            result[#result+1] = path:string()
+            result[#result+1] = pathstr
         end
     end
 end
 
-return function (dir, patterns)
+return function (dir, patterns, dirs)
     local root, compiled, files = glob_compile(dir, patterns)
-    glob_scan(compiled, root, files)
+    glob_scan(compiled, root, files, dirs)
     return files
 end

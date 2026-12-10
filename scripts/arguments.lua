@@ -42,6 +42,7 @@ t.args = arguments
 if arguments.e then
     local expr = arguments.e
     arguments.e = nil
+    t.e = expr
     assert(load(expr, "=(command line)"))()
 end
 

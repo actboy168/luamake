@@ -2,10 +2,10 @@ return function (s)
     if #s == 0 then
         return '""'
     end
-    if not s:find(" \t\"", 1, true) then
+    if not s:find('[ \t"\\]') then
         return s
     end
-    if not s:find("\"\\", 1, true) then
+    if not s:find('[\\"]') then
         return '"'..s..'"'
     end
     local quote_hit = true

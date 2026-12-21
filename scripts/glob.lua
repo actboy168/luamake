@@ -173,7 +173,7 @@ local function glob_compile(root, patterns)
     end
     local scan_root = table.concat(gcd, "/")
     if scan_root == "" then
-        scan_root = root ~= "" and root or "."
+        scan_root = "."
     end
     return scan_root, res, files
 end

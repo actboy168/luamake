@@ -171,7 +171,11 @@ local function glob_compile(root, patterns)
             res[#res+1] = pattern_copy(v, 2)
         end
     end
-    return table.concat(gcd, "/"), res, files
+    local scan_root = table.concat(gcd, "/")
+    if scan_root == "" then
+        scan_root = "."
+    end
+    return scan_root, res, files
 end
 
 local function glob_match_dir(patterns, path)

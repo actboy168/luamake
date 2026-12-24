@@ -406,12 +406,18 @@ local function generate_compile(rule, attribute, name, sources)
             goto continue
         end
         local objpath = fsutil.join("$obj", name, fsutil.filename(source))
-        if type == "c" then
-            cc.rule_c(ninja, name, str_flags, str_cflags)
-            input[#input+1] = ninja:build_obj(objpath, source, objargs)
-        elseif type == "cxx" then
-            cc.rule_cxx(ninja, name, str_flags, str_cxxflags)
-            input[#input+1] = ninja:build_obj(objpath, source, objargs)
+        if type == "c" or type == "cxx" then
+            local compile = type == "c" and cc.rule_c or cc.rule_cxx
+            local langflags = type == "c" and str_cflags or str_cxxflags
+            compile(ninja, name, str_flags, langflags)
+            local obj = ninja:build_obj(objpath, source, objargs)
+            input[#input+1] = obj
+            if cc.pgo_inputs then
+                cc.pgo_inputs[obj] = {
+                    name = name, source = source, deps = attribute.objdeps,
+                    compile = compile, flags = str_flags, langflags = langflags,
+                }
+            end
         elseif globals.os == "windows" and type == "rc" then
             cc.rule_rc(ninja, name)
             input[#input+1] = ninja:build_obj(objpath, source, objargs)
@@ -525,6 +531,14 @@ local function generate_compile(rule, attribute, name, sources)
             binname = bindir.."/"..basename
         end
         target.implicit_inputs = binname
+        -- A PGO target starts from the resolved inputs of the executable.
+        target.link = {
+            inputs = input,
+            implicit_inputs = implicit_inputs,
+            flags = fin_ldflags,
+            lto = attribute.lto,
+            gl = attribute.gl,
+        }
         cc.rule_exe(ninja, name, fin_ldflags)
         ninja:build(binname, input, {
             implicit_inputs = implicit_inputs,
@@ -536,6 +550,9 @@ local function generate_compile(rule, attribute, name, sources)
             binname = bindir.."/lib"..basename..".a"
         end
         target.input = { binname }
+        if cc.pgo_inputs then
+            cc.pgo_inputs[binname] = { name = name, inputs = input, deps = implicit_inputs }
+        end
         cc.rule_lib(ninja, name)
         ninja:build(binname, input, {
             implicit_inputs = implicit_inputs,
@@ -615,6 +632,24 @@ function GEN.phony(attribute, name)
     end
 end
 
+local function script_inputs(name, attribute)
+    local inputs = get_blob(attribute.rootdir, attribute.inputs)
+    local deps = getImplicitInputs(name, attribute)
+    if attribute.script then
+        deps[#deps+1] = attribute.script
+    end
+    return inputs, deps
+end
+
+local function lua_runner(deps)
+    if globals.prebuilt then
+        -- Bootstrap loads the script directly.
+        deps[#deps+1] = "bootstrap"
+        return "$luamake"
+    end
+    return '"$luamake" lua'
+end
+
 function GEN.runlua(attribute, name)
     local tmpName = not name
     name = name or generateTargetName()
@@ -622,35 +657,14 @@ function GEN.runlua(attribute, name)
     local script = attribute.script
     log.assert(script, "`%s`: need attribute `script`.", name)
 
-    local inputs = get_blob(attribute.rootdir, attribute.inputs)
+    local inputs, implicit_inputs = script_inputs(name, attribute)
     local outputs = attribute.outputs or {}
-    local implicit_inputs = getImplicitInputs(name, attribute)
-    implicit_inputs[#implicit_inputs+1] = script
-    if globals.prebuilt then
-        implicit_inputs[#implicit_inputs+1] = "bootstrap"
-    end
-
-    -- In prebuilt mode $luamake = $bin/bootstrap, which is a generic Lua
-    -- runner (bee.lua/bootstrap/main.lua) that executes scripts via loadfile.
-    -- Calling it as "$luamake lua $script" would fail because the bootstrap
-    -- main.lua would try loadfile("lua").  Pass the script directly instead.
-    -- In non-prebuilt mode $luamake is a full luamake binary that needs the
-    -- "lua" subcommand to dispatch into scripts/command/lua.lua.
-    local lua_prefix = globals.prebuilt and "" or "lua "
-    if attribute.args then
-        local command = reslove_args(attribute.args)
-        ninja:rule("runlua", "$luamake " .. lua_prefix .. "$script "..command, {
-            description = "lua $script "..command,
-            pool = attribute.pool,
-            restat = attribute.restat,
-        })
-    else
-        ninja:rule("runlua", "$luamake " .. lua_prefix .. "$script", {
-            description = "lua $script",
-            pool = attribute.pool,
-            restat = attribute.restat,
-        })
-    end
+    local args = attribute.args and " "..reslove_args(attribute.args) or ""
+    ninja:rule("runlua", lua_runner(implicit_inputs).." $script"..args, {
+        description = "lua $script"..args,
+        pool = attribute.pool,
+        restat = attribute.restat,
+    })
 
     local outname
     if #outputs == 0 then
@@ -850,6 +864,40 @@ function GEN.msvc_copydll(attribute, name)
     end
 end
 
+function GEN.pgo(attribute, name)
+    log.assert(name, "PGO requires a target name.")
+    log.assert(not loaded_target[name], "`%s`: redefinition.", name)
+    local base = loaded_target[attribute.target]
+    log.assert(base and base.link, "`%s`: PGO target `%s` must be an existing executable.", name, attribute.target)
+    local inputs, deps = script_inputs(name, attribute)
+    local args = attribute.args or {}
+    if attribute.script then
+        table.insert(args, 1, attribute.script)
+    end
+    local bindir = attribute.bindir == globals.bindir and "$bin" or attribute.bindir
+    local suffix = globals.os == "windows" and ".exe" or ""
+    local image = fsutil.normalize(bindir, "pgo-generate-"..name..suffix)
+    local output = fsutil.normalize(bindir, (attribute.basename or name)..suffix)
+    local profile = cc.pgo and cc.pgo(ninja, name, base.link, {
+        dir = "$builddir/pgo/"..name,
+        image = image,
+        output = output,
+        runner = lua_runner(deps),
+        args = reslove_args(args),
+        inputs = inputs,
+        deps = deps,
+        pool = attribute.pool,
+    }, generate_copy)
+    if not profile then
+        return
+    end
+    ninja:phony("pgo-generate-"..name, image)
+    ninja:phony("pgo-train-"..name, profile)
+    ninja:phony("pgo-use-"..name, output)
+    ninja:phony(name, output)
+    loaded_target[name] = { implicit_inputs = output }
+end
+
 local function get_luamake()
     return fmtpath(sys.exe_path():string())
 end
@@ -914,7 +962,7 @@ function m.generate()
                 or msvc.getPrefix()
             )
         end
-        ninja:variable("cc", globals.cc or "cl")
+        ninja:variable("cc", (globals.cc or "cl")..(cc.pgo_flags or ""))
         if globals.arch == "x86_64" then
             ninja:variable("ml", "ml64")
         elseif globals.arch == "x86" then
@@ -1040,10 +1088,9 @@ function api.lua_embed(global_attribute, name)
         local inputs, scan_dirs = lua_embed.collect_inputs(local_attribute, rootdir, config_path, globals.workdir)
 
         -- emit shared rule + build edge
-        -- Same bootstrap/luamake dispatch as runlua (see comment there).
-        local lua_prefix = globals.prebuilt and "" or "lua "
+        local implicit_inputs = {}
         local gen_script_rel = fsutil.relative(lua_embed.GEN_SCRIPT, globals.workdir)
-        ninja:rule("lua_embed", "$luamake " .. lua_prefix .. fsutil.quotearg(gen_script_rel) .. " $config $out_c", {
+        ninja:rule("lua_embed", lua_runner(implicit_inputs) .. " " .. fsutil.quotearg(gen_script_rel) .. " $config $out_c", {
             description = "lua_embed $config",
             restat = 1,
         })
@@ -1054,10 +1101,6 @@ function api.lua_embed(global_attribute, name)
                 out_c  = fsutil.quotearg(out_c),
             },
         }
-        local implicit_inputs = {}
-        if globals.prebuilt then
-            implicit_inputs[#implicit_inputs+1] = "bootstrap"
-        end
         -- The directory itself is an implicit input so additions/removals
         -- re-run the generator; the same directory is watched by the
         -- configure edge so the explicit input list stays in sync.

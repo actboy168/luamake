@@ -210,6 +210,23 @@ end
 function lm:exe(name)
 end
 
+---@class LmPgoAttri
+---@field target string Previously defined executable target.
+---@field rootdir string?
+---@field script string? Script passed as the first argument and tracked by Ninja.
+---@field args LmStrlist? Additional arguments passed to the instrumented executable.
+---@field inputs LmStrlist? Training files tracked by Ninja.
+---@field deps LmStrlist? Targets required for training.
+---@field pool string? Ninja pool used for the training process.
+---@field bindir string?
+---@field basename string?
+
+--- Build a profile-guided variant of an executable with MSVC, GCC or Clang.
+---@param name string
+---@return fun(attribute: LmPgoAttri)
+function lm:pgo(name)
+end
+
 ---
 --- Compilation target, shared library.
 ---

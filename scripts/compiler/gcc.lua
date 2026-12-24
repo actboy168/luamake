@@ -89,4 +89,7 @@ function gcc.rule_rc(w, name)
     end
 end
 
+gcc.pgo_inputs = {}
+gcc.pgo = gcc.build_pgo
+
 return gcc

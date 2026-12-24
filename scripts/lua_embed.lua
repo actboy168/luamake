@@ -6,9 +6,8 @@ local fs       = require "bee.filesystem"
 local fsutil   = require "fsutil"
 local pathutil = require "pathutil"
 
-local EMBED_DIR  = fsutil.join(package.procdir, "scripts", "lua_embed")
-local GEN_SCRIPT = fsutil.join(EMBED_DIR, "lua_embed_gen.lua")
-local BEE_GLUE   = fsutil.join(EMBED_DIR, "bee_glue.c")
+local GEN_SCRIPT = fsutil.join(package.procdir, "scripts/ninja/lua_embed_gen.lua")
+local BEE_GLUE   = fsutil.join(package.procdir, "scripts/lua_embed/bee_glue.c")
 
 local m = {}
 m.GEN_SCRIPT = GEN_SCRIPT
@@ -176,10 +175,10 @@ function m.collect_inputs(attribute, rootdir, config_path, workdir)
         end
         return p
     end
-    local inputs = { torel(GEN_SCRIPT) }
+    local files = { [torel(GEN_SCRIPT)] = true }
     local dirs = {}
     if config_path then
-        inputs[#inputs+1] = config_path
+        files[config_path] = true
     end
 
     local data = attribute.data or {}
@@ -189,21 +188,25 @@ function m.collect_inputs(attribute, rootdir, config_path, workdir)
         local lua_mode = group_lua_mode(grp, grp_name, bee_glue)
         for _, e in ipairs(grp) do
             if type(e) == "string" then
-                inputs[#inputs+1] = resolve_path(rootdir, e)
+                files[resolve_path(rootdir, e)] = true
             elseif type(e) == "table" then
                 if e.dir then
                     local lua_only = lua_mode or (e.pattern ~= nil)
                     for _, p in ipairs(m.scan_inputs(resolve_path(rootdir, e.dir), lua_only, dirs)) do
-                        inputs[#inputs+1] = p
+                        files[p] = true
                     end
                 elseif e.file then
-                    inputs[#inputs+1] = resolve_path(rootdir, e.file)
+                    files[resolve_path(rootdir, e.file)] = true
                 end
             end
         end
         ::continue::
     end
 
+    local inputs = {}
+    for path in pairs(files) do
+        inputs[#inputs+1] = path
+    end
     table.sort(inputs)
     return inputs, dirs
 end

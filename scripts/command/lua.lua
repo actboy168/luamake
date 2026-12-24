@@ -10,12 +10,9 @@ local function find_exe()
 end
 
 local function update_arg()
-    for i = 1, #arg do
-        if arg[i] == "-e" then
-            table.remove(arg, i)
-            table.remove(arg, i)
-            break
-        end
+    if arg[2] == "-e" then
+        table.remove(arg, 2)
+        table.remove(arg, 2)
     end
 
     if arg[2] == nil then

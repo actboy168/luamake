@@ -152,7 +152,7 @@ rule test
   description = Run test.
   pool = console
 rule lua_embed
-  command = $luamake scripts/lua_embed/lua_embed_gen.lua $config $out_c
+  command = $luamake scripts/ninja/lua_embed_gen.lua $config $out_c
   description = lua_embed $config
   restat = 1
 rule c_luamake_embed
@@ -297,12 +297,15 @@ build $builddir/lua_embed/luamake_embed/lua_embed.c $
     scripts/compiler/wasi.lua scripts/env/msvc.lua scripts/env/ndk.lua $
     scripts/env/wasi.lua scripts/fsutil.lua scripts/glob.lua $
     scripts/globals.lua scripts/log.lua scripts/lua_def.lua $
-    scripts/lua_embed.lua scripts/lua_embed/lua_embed_gen.lua $
-    scripts/lua_embed/lua_embed_gen.lua scripts/lua_support.lua $
-    scripts/main.lua scripts/ninja_syntax.lua scripts/ninja_writer.lua $
-    scripts/os_arch.lua scripts/pathutil.lua scripts/perf.lua $
-    scripts/quotearg.lua scripts/sandbox.lua scripts/version.lua $
-    scripts/workspace.lua scripts/writer.lua | bootstrap
+    scripts/lua_embed.lua scripts/lua_support.lua scripts/main.lua $
+    scripts/ninja/capture.lua scripts/ninja/forward_lua.lua $
+    scripts/ninja/lua_embed_gen.lua scripts/ninja/profile.lua $
+    scripts/ninja_syntax.lua scripts/ninja_writer.lua scripts/os_arch.lua $
+    scripts/pathutil.lua scripts/perf.lua scripts/quotearg.lua $
+    scripts/sandbox.lua scripts/up_to_date.lua scripts/version.lua $
+    scripts/workspace.lua scripts/writer.lua | bootstrap scripts $
+    scripts/command scripts/compiler scripts/env scripts/lua_embed $
+    scripts/ninja
   config = build/openbsd/lua_embed/luamake_embed/config.lua
   out_c = build/openbsd/lua_embed/luamake_embed/lua_embed.c
 build $bin/standalone: link_standalone $obj/standalone/bootstrap_init.obj $
@@ -376,4 +379,10 @@ build __lua_embed_gen_luamake_embed__: phony $
 build standalone: phony $bin/standalone
 build copy_standalone: phony luamake_lua2c
 build lua2c: phony copy_standalone copy_mainlua
+build scripts: phony
+build scripts/command: phony
+build scripts/compiler: phony
+build scripts/env: phony
+build scripts/lua_embed: phony
+build scripts/ninja: phony
 default test notest

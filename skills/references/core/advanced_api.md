@@ -4,6 +4,29 @@ SKILL.md 中介绍的是常用的编译目标 API（`lm:exe`、`lm:dll`、`lm:li
 
 ---
 
+## lm:pgo — 配置文件引导优化
+
+```lua
+local lm = require "luamake"
+lm:exe "app-base" { sources = "src/*.cpp" }
+lm:pgo "app" {
+    target = "app-base",
+    script = "bench/run.lua",
+    args = { "--quick" },
+}
+lm:default "app-base"
+```
+
+执行 `luamake app` 时，Ninja 构建插桩版、运行训练负载，再根据训练数据构建优化版。上例中 `luamake` 仍构建普通版。`app` 支持 `bindir` 和 `basename`，其他目标可以通过 `deps` 引用它。
+
+- `target` 指向已声明的可执行目标，插桩版必须能在构建机上运行。
+- MSVC 使用 `cl`、`/GL` 和 `/LTCG`，两次链接复用普通版的对象文件。关闭 `/GL` 或 `/LTCG` 时只生成普通目标。
+- GCC 和 Clang 分别为插桩版和优化版编译 C/C++ 源文件及项目内的静态库。GCC 使用 `.gcda` 文件，Clang 需要配套的 `llvm-profdata` 合并 `.profraw` 文件。
+- 和 `lm:runlua` 一样，`script` 相对 `rootdir` 解析，修改它会触发重新训练。插桩程序以脚本路径为第一个参数，后面接 `args`。无需脚本时可以只写 `args`，或省略两项直接运行程序。
+- `inputs` 可指定其他训练文件，`deps` 可指定训练需要的构建目标。`script` 已自动跟踪，运行时读取的其他文件可按需加入 `inputs`。可用 `pool` 为训练指定 Ninja 任务池。
+- 插桩程序与优化版位于同一目录，训练时的工作目录为项目根目录。训练程序退出码非零或训练数据无效时构建失败。
+- 单独执行 `luamake pgo-generate-app`、`luamake pgo-train-app` 或 `luamake pgo-use-app` 可构建到对应阶段。每个目标的训练数据位于 `$builddir/pgo/<目标名>`。
+
 ## lm:rule — 自定义 Ninja 规则
 
 定义一个自定义的 Ninja 规则，可在 `lm:build` 中引用。等同于 Ninja 的 `rule` 语句。

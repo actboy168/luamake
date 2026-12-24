@@ -81,6 +81,11 @@ Run
 $ ./build/bin/lua
 ```
 
+[`lm:pgo`](skills/references/core/advanced_api.md#lmpgo--配置文件引导优化)
+builds a profile-guided variant of an existing executable with MSVC, GCC or
+Clang. Ninja builds the instrumented program, runs the workload and uses
+the resulting profile to build the optimized executable.
+
 ## Commands
 
 > luamake

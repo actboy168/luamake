@@ -1,4 +1,5 @@
 local globals = require "globals"
+local fsutil = require "fsutil"
 local log = require "log"
 
 local function format_path(path)
@@ -153,6 +154,81 @@ function gcc.rule_lib(w, name)
                 description = "Link    Lib $out"
             })
     end
+end
+
+-- Recompile only the objects and archives reachable from this executable.
+-- Assembly, resources and external libraries keep their original paths.
+local function pgo_inputs(w, name, inputs, dir, flags, profile)
+    local built = {}
+    local function convert(files, archive)
+        local result = {}
+        for i, file in ipairs(files) do
+            local recipe = gcc.pgo_inputs[file]
+            if recipe and not built[file] then
+                local out = fsutil.join(dir, recipe.name, fsutil.filename(file))
+                if recipe.inputs then
+                    local members = convert(recipe.inputs, true)
+                    gcc.rule_lib(w, name)
+                    w:build(out, members, { implicit_inputs = recipe.deps })
+                else
+                    local opts = recipe.flags.." "..flags
+                    if globals.compiler == "gcc" then
+                        -- GCC uses the dump name for both .gcda files and
+                        -- local function IDs. It must match across stages.
+                        opts = opts..' -dumpdir "$builddir/pgo/'..name..'/raw/'..recipe.name..'#"'
+                        if profile then
+                            -- Unlinked archive members have no counters.
+                            opts = opts..(archive and " -Wno-missing-profile" or " -Werror=missing-profile")
+                        end
+                    end
+                    recipe.compile(w, name, opts, recipe.langflags)
+                    w:build(out, recipe.source, {
+                        implicit_inputs = { recipe.deps or {}, profile },
+                    })
+                end
+                built[file] = out
+            end
+            result[i] = built[file] or file
+        end
+        return result
+    end
+    return convert(inputs)
+end
+
+function gcc.build_pgo(w, name, link, options)
+    local dir = options.dir
+    local raw = dir.."/raw"
+    local stamp = dir.."/trained"
+    local clang = globals.compiler == "clang"
+    local profile = clang and dir.."/trained.profdata" or stamp
+    local generate = clang and '-fprofile-generate="'..raw..'"' or "-fprofile-generate"
+    local use = clang and '-fprofile-use="'..profile..'"' or "-fprofile-use"
+
+    local function build(stage, output, flags, dependency)
+        local compile = dependency and flags or flags.." -fprofile-update=atomic"
+        local inputs = pgo_inputs(w, name, link.inputs, dir.."/"..stage, compile, dependency)
+        gcc.rule_exe(w, "pgo-"..stage.."-"..name, link.flags.." "..flags)
+        w:build(output, inputs, { implicit_inputs = { link.implicit_inputs, dependency } })
+    end
+    build("generate", options.image, generate)
+
+    local script = package.procdir.."/scripts/ninja/profile.lua"
+    w:rule("pgo_train", options.runner..[[ "$script" $out "$raw" $in $args]], {
+        description = "Train PGO $out",
+    })
+    w:build(stamp, options.image, {
+        implicit_inputs = { script, options.inputs, options.deps },
+        variables = { script = script, raw = raw, args = options.args, pool = options.pool },
+    })
+    if clang then
+        local tool = globals.hostos == "macos" and "xcrun llvm-profdata" or "llvm-profdata"
+        w:rule("pgo_merge", tool..[[ merge -o $out "$raw"]], {
+            description = "Merge PGO $out",
+        })
+        w:build(profile, stamp, { variables = { raw = raw } })
+    end
+    build("use", options.output, use, profile)
+    return profile
 end
 
 return gcc

@@ -365,6 +365,6 @@ lm:lua_src "my_glue" {
 ## 参考实现
 
 - [scripts/lua_embed.lua](../../../scripts/lua_embed.lua) — 配置写出、输入收集、`lua_mode` 判定
-- [scripts/lua_embed/lua_embed_gen.lua](../../../scripts/lua_embed/lua_embed_gen.lua) — 实际扫描、字节码转换、C 代码生成
+- [scripts/ninja/lua_embed_gen.lua](../../../scripts/ninja/lua_embed_gen.lua) — 实际扫描、字节码转换、C 代码生成
 - [scripts/lua_embed/bee_glue.c](../../../scripts/lua_embed/bee_glue.c) — `bee_glue = true` 时的运行时胶水
 - [scripts/writer.lua](../../../scripts/writer.lua) `api.lua_embed` — 目标注册与 `export_includes` / `export_objdeps` 导出

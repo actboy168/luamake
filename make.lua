@@ -29,7 +29,7 @@ lm:copy "copy_luamake" {
 
 if isWindows then
     lm:runlua "forward_lua" {
-        script = "compile/lua/forward_lua.lua",
+        script = "scripts/ninja/forward_lua.lua",
         args = { "@bee.lua/3rd/lua"..lm.lua.."/", "$out", "luamake.exe" },
         inputs = {
             "bee.lua/3rd/lua"..lm.lua.."/lua.h",

@@ -182,13 +182,58 @@ function cl.rule_dll(w, name, ldflags)
         })
 end
 
-function cl.rule_exe(w, name, ldflags)
+function cl.rule_exe(w, name, ldflags, restat)
     w:rule("link_"..name, ([[$cc /nologo @$out.rsp /link %s /out:$out]]):format(ldflags),
         {
             description = "Link    Exe $out",
             rspfile = "$out.rsp",
             rspfile_content = "$in_newline",
+            restat = restat,
         })
+end
+
+function cl.pgo(w, name, link, options, generate_copy)
+    if globals.cc == "clang-cl" or link.lto ~= "on" or link.gl ~= "on" then
+        return
+    end
+
+    -- LTCG reads the warning settings from the shared objects. Fail if
+    -- /USEPROFILE would fall back to an unprofiled build (C4961).
+    cl.pgo_flags = " /we4961"
+    local dir = options.dir
+    local seed = dir.."/seed/trained.pgd"
+    local profile = dir.."/trained.pgd"
+    local counters = dir.."/trained!1.pgc"
+
+    cl.rule_exe(w, "pgo-generate-"..name, link.flags..' /FASTGENPROFILE:EXACT,PGD="'..seed..'"')
+    w:build(options.image, link.inputs, {
+        implicit_inputs = link.implicit_inputs,
+        implicit_outputs = seed,
+    })
+
+    -- PGOSWEEP needs the image name even with /pid. It rejects paths with forward slashes.
+    local script = package.procdir.."/scripts/ninja/capture.lua"
+    w:rule("pgo_train", options.runner..[[ "$script" $out --retry-on=PG1032 "VCPROFILE_PATH=$dir" pgosweep /wait /pid:{pid} "$image" {out} -- $in $args]], {
+        description = "Train PGO $out",
+    })
+    w:build(counters, options.image, {
+        implicit_inputs = { script, options.inputs, options.deps },
+        variables = {
+            script = script, dir = dir, image = options.image:match("[^/]+$"),
+            args = options.args, pool = options.pool,
+        },
+    })
+
+    -- Start each link from a clean copy whenever training changes.
+    generate_copy({ seed, counters }, { seed }, { profile })
+
+    -- /USEPROFILE runs PGOMGR to merge the matching PGC. Restat the executable
+    -- so Ninja does not mistake that update for a new training run.
+    cl.rule_exe(w, "pgo-use-"..name, link.flags..' /USEPROFILE:PGD="'..profile..'"', true)
+    w:build(options.output, link.inputs, {
+        implicit_inputs = { link.implicit_inputs, profile, counters },
+    })
+    return counters
 end
 
 function cl.rule_lib(w, name)

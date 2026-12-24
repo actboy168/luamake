@@ -172,4 +172,7 @@ function clang.rule_exe(w, name, ldflags)
     end
 end
 
+clang.pgo_inputs = {}
+clang.pgo = clang.build_pgo
+
 return clang

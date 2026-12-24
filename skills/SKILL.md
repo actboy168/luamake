@@ -31,6 +31,7 @@ luamake rebuild  # 重建
 | API | 说明 | 输出 |
 |-----|------|------|
 | `lm:exe` | 可执行文件 | `app.exe` / `app` |
+| [`lm:pgo`](references/core/advanced_api.md#lmpgo--配置文件引导优化) | 对可执行目标进行训练和优化（MSVC、GCC、Clang） | `app.exe` |
 | `lm:dll` | 动态库 | `foo.dll` / `foo.so` |
 | `lm:lib` | 静态库 | `foo.lib` / `libfoo.a` |
 | `lm:source_set` | 源码集（不链接，用于复用，通过 `deps` 引用） | 无 |
